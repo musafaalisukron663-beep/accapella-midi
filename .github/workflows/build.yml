@@ -1,0 +1,60 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ekstrak project.zip
+        run: |
+          if [ ! -f project.zip ]; then echo "project.zip belum diupload ke repo"; exit 1; fi
+          unzip -q -o project.zip -d project
+
+      - name: Download model Basic Pitch
+        run: |
+          DEST=project/app/src/main/assets
+          mkdir -p "$DEST"
+          URL="https://github.com/spotify/basic-pitch/raw/main/basic_pitch/saved_models/icassp_2022/nmp.tflite"
+          if ! curl -L --fail -o "$DEST/nmp.tflite" "$URL"; then
+            echo "Download langsung gagal, coba lewat paket pip..."
+            pip download basic-pitch --no-deps -d /tmp/bp
+            unzip -o -j /tmp/bp/*.whl '*icassp_2022/nmp.tflite' -d "$DEST"
+          fi
+          ls -l "$DEST"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build APK
+        working-directory: project
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: project/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Terbitkan APK di halaman Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create latest project/app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "APK terbaru" --notes "Build otomatis dari GitHub Actions"
